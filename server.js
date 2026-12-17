@@ -676,15 +676,21 @@ server.listen(PORT, () => {
   addLog('SERVER_START', { detail: `서버 시작 (포트 ${PORT})` });
   persist();
 
-  const lan = Object.values(os.networkInterfaces())
-    .flat()
-    .filter((i) => i && i.family === 'IPv4' && !i.internal)
+  // 가상 네트워크(WSL, VirtualBox, VMware, Docker 등) 주소는 다른 기기에서 접속할 수 없으니 뺀다
+  const VIRTUAL_ADAPTER = /vethernet|virtualbox|vmware|hyper-v|wsl|docker|vbox|loopback|tailscale|zerotier|bluetooth/i;
+  const lan = Object.entries(os.networkInterfaces())
+    .filter(([name]) => !VIRTUAL_ADAPTER.test(name))
+    .flatMap(([, list]) => list || [])
+    .filter((i) => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.'))
     .map((i) => `http://${i.address}:${PORT}`);
 
   console.log('\n  ☠  방탈출 예약 서버가 켜졌습니다');
   console.log(`     예약 페이지   http://localhost:${PORT}`);
   console.log(`     운영진 페이지 http://localhost:${PORT}/admin`);
-  if (lan.length) console.log(`     같은 와이파이 ${lan.join('  ')}`);
+  if (lan.length) {
+    console.log(`     다른 기기     ${lan.join('  ')}  (같은 와이파이에서 이 주소로 접속)`);
+    console.log('                   안 열리면: Windows 방화벽 창에서 [허용]을 눌렀는지, 학교 와이파이가 기기 간 접속을 막는지 확인');
+  }
   console.log(`     데이터 파일   ${DB_FILE}`);
   console.log(`     예약 시간     ${SLOTS.length}타임 (${SLOTS[0].time} ~ ${SLOTS[SLOTS.length - 1].endTime}, ${config.slotMinutes}분 간격)`);
   if (!passwordFromSettings) {
