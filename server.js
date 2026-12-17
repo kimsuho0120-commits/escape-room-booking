@@ -1,23 +1,25 @@
 'use strict';
 
-// 방탈출 예약 서버 — 외부 패키지 없이 Node.js(18 이상)만으로 실행됩니다.
+// 방탈출 예약 서버 — Node.js(18 이상)만 있으면 실행됩니다.
 //   node server.js
+// (호스팅에서 DATABASE_URL로 Postgres에 저장할 때만 `npm install`이 필요합니다)
 
 const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { createStorage } = require('./storage');
 // config.local.js(GitHub에 올라가지 않는 파일)가 있으면 config.js 값을 덮어쓴다
 const LOCAL_CONFIG = path.join(__dirname, 'config.local.js');
 const config = { ...require('./config'), ...(fs.existsSync(LOCAL_CONFIG) ? require(LOCAL_CONFIG) : {}) };
 
 const PORT = Number(process.env.PORT) || config.port || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY_BYTES = 20 * 1024;
 const ADMIN_SESSION_MS = 12 * 60 * 60 * 1000;
+const MAX_LOGS = 5000; // 저장 크기를 묶어 두기 위해 오래된 로그부터 버린다
 const PHONE_RE = /^01[016789]\d{7,8}$/;
 const STUDENT_ID_RE = new RegExp(config.studentIdPattern);
 const TZ_OFFSET_MIN = parseOffset(config.timezoneOffset || '+09:00');
@@ -102,39 +104,44 @@ function isClosed(slot, now = Date.now()) {
   return now >= slot.startsAt - (Number(config.closeBeforeMinutes) || 0) * 60000;
 }
 
-// ───────────────────────── 저장소 (data/db.json) ─────────────────────────
+// ───────────────────────── 저장소 ─────────────────────────
+//  db: 마지막으로 저장에 성공한 상태. 읽기는 여기서 바로 한다.
+//  commit(): 바꾸는 작업을 한 번에 하나씩 실행한다. 복사본을 고치고 → 저장 → 성공하면 db로 교체.
+//  그래서 여러 팀이 동시에 눌러도 같은 시간에 두 팀이 들어갈 수 없고, 저장에 실패하면 아무것도 바뀌지 않는다.
 
-let db = loadDb();
-
-function loadDb() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DB_FILE)) return { reservations: [], logs: [] };
+const storage = (() => {
   try {
-    const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-    return { reservations: parsed.reservations || [], logs: parsed.logs || [] };
+    return createStorage({ dataDir: DATA_DIR });
   } catch (err) {
-    console.error(`\n[오류] ${DB_FILE} 파일을 읽을 수 없습니다. 파일이 손상되었을 수 있습니다.`);
-    console.error('       파일을 백업한 뒤 지우거나 고친 다음 다시 실행해 주세요.\n');
-    throw err;
+    console.error(`\n[오류] ${err.message}\n`);
+    process.exit(1);
   }
+})();
+let db = { reservations: [], logs: [] };
+let commitQueue = Promise.resolve();
+
+function commit(mutate) {
+  const run = commitQueue.then(async () => {
+    const draft = structuredClone(db);
+    const result = mutate(draft); // 여기서 HttpError를 던지면 저장하지 않는다
+    if (draft.logs.length > MAX_LOGS) draft.logs.splice(0, draft.logs.length - MAX_LOGS);
+    try {
+      await storage.save(draft);
+    } catch (err) {
+      console.error('[오류] 데이터 저장 실패:', err.message);
+      throw new HttpError(500, '저장 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    }
+    db = draft;
+    return result;
+  });
+  commitQueue = run.catch(() => {});
+  return run;
 }
 
-// 변경 내용을 디스크에 저장. 실패하면 마지막으로 저장된 상태로 되돌린다.
-function persist() {
-  const tmp = `${DB_FILE}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-    fs.renameSync(tmp, DB_FILE);
-  } catch (err) {
-    console.error('[오류] 데이터 저장 실패:', err);
-    db = loadDb();
-    throw new HttpError(500, '저장 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
-  }
-}
-
-function addLog(type, fields = {}) {
-  db.logs.push({
-    id: db.logs.length + 1,
+function addLog(state, type, fields = {}) {
+  const last = state.logs[state.logs.length - 1];
+  state.logs.push({
+    id: (last ? last.id : 0) + 1,
     at: new Date().toISOString(),
     type,
     slotLabel: fields.slotLabel || '',
@@ -145,14 +152,14 @@ function addLog(type, fields = {}) {
   });
 }
 
-const findActiveBySlot = (slotId) =>
-  db.reservations.find((r) => r.status === 'active' && r.slotId === slotId);
+const findActiveBySlot = (state, slotId) =>
+  state.reservations.find((r) => r.status === 'active' && r.slotId === slotId);
 
-const findActiveByStudentId = (studentId) =>
-  db.reservations.find((r) => r.status === 'active' && r.members.some((m) => m.studentId === studentId));
+const findActiveByStudentId = (state, studentId) =>
+  state.reservations.find((r) => r.status === 'active' && r.members.some((m) => m.studentId === studentId));
 
-const findActiveByMember = (studentId, phone) =>
-  db.reservations.find(
+const findActiveByMember = (state, studentId, phone) =>
+  state.reservations.find(
     (r) => r.status === 'active' && r.members.some((m) => m.studentId === studentId && m.phone === phone),
   );
 
@@ -277,7 +284,7 @@ function publicSlots() {
     time: s.time,
     endTime: s.endTime,
     label: s.label,
-    status: isClosed(s, now) ? 'closed' : findActiveBySlot(s.id) ? 'booked' : 'open',
+    status: isClosed(s, now) ? 'closed' : findActiveBySlot(db, s.id) ? 'booked' : 'open',
   }));
 }
 
@@ -309,59 +316,61 @@ function slotOrder(slotId) {
 
 // ───────────────────────── 예약 API ─────────────────────────
 
-function createReservation(req, res, body) {
+async function createReservation(req, res, body) {
   const ip = clientIp(req);
   const { errors, slot, teamName, members } = validateReservation(body);
   if (errors.length) {
     return sendJson(res, 400, { error: '입력한 내용을 다시 확인해 주세요.', errors });
   }
 
-  // 여기부터 저장까지는 동기 코드라 다른 요청이 끼어들 수 없다 → 같은 시간 동시 예약 방지
-  const fail = (status, code, message, extra = {}) => {
-    addLog('BOOK_FAIL', { slotLabel: slot.label, teamName, detail: message, ip });
-    persist();
-    return sendJson(res, status, { error: message, code, ...extra });
-  };
+  // commit 안에서는 다른 요청이 끼어들 수 없다 → 같은 시간 동시 예약 방지
+  const outcome = await commit((state) => {
+    const fail = (status, code, message, extra = {}) => {
+      addLog(state, 'BOOK_FAIL', { slotLabel: slot.label, teamName, detail: message, ip });
+      return { status, payload: { error: message, code, ...extra } };
+    };
 
-  if (isClosed(slot)) {
-    return fail(409, 'SLOT_CLOSED', '이미 시작했거나 지난 시간이라 예약할 수 없습니다. 다른 시간을 골라 주세요.');
-  }
-  if (findActiveBySlot(slot.id)) {
-    return fail(409, 'SLOT_TAKEN', '이 시간은 방금 다른 팀이 예약했습니다. 다른 시간을 골라 주세요.');
-  }
-  const taken = members
-    .map((m, i) => ({ m, i }))
-    .filter(({ m }) => findActiveByStudentId(m.studentId));
-  if (taken.length) {
-    const names = taken.map(({ m }) => `${m.name}(${m.studentId})`).join(', ');
-    return fail(409, 'MEMBER_TAKEN', `${names} 학생은 이미 다른 팀 예약에 들어가 있습니다. 한 사람은 한 번만 예약할 수 있어요.`, {
-      errors: taken.map(({ i }) => ({ field: `members.${i}.studentId`, message: '이미 다른 예약에 포함된 학번입니다.' })),
+    if (isClosed(slot)) {
+      return fail(409, 'SLOT_CLOSED', '이미 시작했거나 지난 시간이라 예약할 수 없습니다. 다른 시간을 골라 주세요.');
+    }
+    if (findActiveBySlot(state, slot.id)) {
+      return fail(409, 'SLOT_TAKEN', '이 시간은 방금 다른 팀이 예약했습니다. 다른 시간을 골라 주세요.');
+    }
+    const taken = members
+      .map((m, i) => ({ m, i }))
+      .filter(({ m }) => findActiveByStudentId(state, m.studentId));
+    if (taken.length) {
+      const names = taken.map(({ m }) => `${m.name}(${m.studentId})`).join(', ');
+      return fail(409, 'MEMBER_TAKEN', `${names} 학생은 이미 다른 팀 예약에 들어가 있습니다. 한 사람은 한 번만 예약할 수 있어요.`, {
+        errors: taken.map(({ i }) => ({ field: `members.${i}.studentId`, message: '이미 다른 예약에 포함된 학번입니다.' })),
+      });
+    }
+
+    const reservation = {
+      id: crypto.randomUUID(),
+      slotId: slot.id,
+      slotLabel: slot.label,
+      teamName,
+      members,
+      status: 'active',
+      createdAt: new Date().toISOString(),
+      ip,
+      cancelledAt: null,
+      cancelledBy: null,
+    };
+    state.reservations.push(reservation);
+    addLog(state, 'BOOK', {
+      slotLabel: slot.label,
+      teamName,
+      reservationId: reservation.id,
+      detail: `${members.length}명: ${members.map((m) => `${m.name}(${m.studentId})`).join(', ')}`,
+      ip,
     });
-  }
-
-  const reservation = {
-    id: crypto.randomUUID(),
-    slotId: slot.id,
-    slotLabel: slot.label,
-    teamName,
-    members,
-    status: 'active',
-    createdAt: new Date().toISOString(),
-    ip,
-    cancelledAt: null,
-    cancelledBy: null,
-  };
-  db.reservations.push(reservation);
-  addLog('BOOK', {
-    slotLabel: slot.label,
-    teamName,
-    reservationId: reservation.id,
-    detail: `${members.length}명: ${members.map((m) => `${m.name}(${m.studentId})`).join(', ')}`,
-    ip,
+    return { status: 201, payload: { reservation: memberView(reservation) }, booked: true };
   });
-  persist();
-  broadcastUpdate();
-  return sendJson(res, 201, { reservation: memberView(reservation) });
+
+  if (outcome.booked) broadcastUpdate();
+  return sendJson(res, outcome.status, outcome.payload);
 }
 
 function readCredentials(body) {
@@ -373,33 +382,34 @@ function readCredentials(body) {
 
 function lookupReservation(req, res, body) {
   const { studentId, phone } = readCredentials(body);
-  const r = findActiveByMember(studentId, phone);
+  const r = findActiveByMember(db, studentId, phone);
   if (!r) throw new HttpError(404, '일치하는 예약이 없습니다. 학번과 전화번호를 다시 확인해 주세요.');
   return sendJson(res, 200, { reservation: memberView(r) });
 }
 
-function cancelByMember(req, res, body) {
+async function cancelByMember(req, res, body) {
   const { studentId, phone } = readCredentials(body);
-  const r = findActiveByMember(studentId, phone);
-  if (!r || (body.reservationId && body.reservationId !== r.id)) {
-    throw new HttpError(404, '취소할 예약을 찾지 못했습니다. 다시 조회해 주세요.');
-  }
-  const slot = SLOT_BY_ID.get(r.slotId);
-  if (slot && isClosed(slot)) {
-    throw new HttpError(409, '이미 시작했거나 지난 시간은 취소할 수 없습니다. 운영진에게 문의해 주세요.');
-  }
-  const member = r.members.find((m) => m.studentId === studentId);
-  r.status = 'cancelled';
-  r.cancelledAt = new Date().toISOString();
-  r.cancelledBy = `팀원 ${member.name}(${member.studentId})`;
-  addLog('CANCEL', {
-    slotLabel: r.slotLabel,
-    teamName: r.teamName,
-    reservationId: r.id,
-    detail: `${r.cancelledBy}이(가) 취소`,
-    ip: clientIp(req),
+  await commit((state) => {
+    const r = findActiveByMember(state, studentId, phone);
+    if (!r || (body.reservationId && body.reservationId !== r.id)) {
+      throw new HttpError(404, '취소할 예약을 찾지 못했습니다. 다시 조회해 주세요.');
+    }
+    const slot = SLOT_BY_ID.get(r.slotId);
+    if (slot && isClosed(slot)) {
+      throw new HttpError(409, '이미 시작했거나 지난 시간은 취소할 수 없습니다. 운영진에게 문의해 주세요.');
+    }
+    const member = r.members.find((m) => m.studentId === studentId);
+    r.status = 'cancelled';
+    r.cancelledAt = new Date().toISOString();
+    r.cancelledBy = `팀원 ${member.name}(${member.studentId})`;
+    addLog(state, 'CANCEL', {
+      slotLabel: r.slotLabel,
+      teamName: r.teamName,
+      reservationId: r.id,
+      detail: `${r.cancelledBy}이(가) 취소`,
+      ip: clientIp(req),
+    });
   });
-  persist();
   broadcastUpdate();
   return sendJson(res, 200, { ok: true });
 }
@@ -430,21 +440,19 @@ async function adminLogin(req, res, body) {
   const ip = clientIp(req);
   if (!passwordMatches(body.password)) {
     await new Promise((resolve) => setTimeout(resolve, 800)); // 무작위 대입 속도 늦추기
-    addLog('ADMIN_LOGIN_FAIL', { detail: '비밀번호 틀림', ip });
-    persist();
+    await commit((state) => addLog(state, 'ADMIN_LOGIN_FAIL', { detail: '비밀번호 틀림', ip }));
     throw new HttpError(401, '비밀번호가 올바르지 않습니다.');
   }
+  await commit((state) => addLog(state, 'ADMIN_LOGIN', { detail: '운영진 로그인', ip }));
   const token = crypto.randomBytes(24).toString('hex');
   adminSessions.set(token, Date.now() + ADMIN_SESSION_MS);
-  addLog('ADMIN_LOGIN', { detail: '운영진 로그인', ip });
-  persist();
   return sendJson(res, 200, { token });
 }
 
 function adminOverview(req, res) {
   const now = Date.now();
   const slots = SLOTS.map((s) => {
-    const r = findActiveBySlot(s.id);
+    const r = findActiveBySlot(db, s.id);
     const closed = isClosed(s, now);
     return {
       id: s.id,
@@ -482,21 +490,22 @@ function adminOverview(req, res) {
   });
 }
 
-function adminCancel(req, res, id) {
-  const r = db.reservations.find((x) => x.id === id);
-  if (!r) throw new HttpError(404, '예약을 찾을 수 없습니다.');
-  if (r.status !== 'active') throw new HttpError(409, '이미 취소된 예약입니다.');
-  r.status = 'cancelled';
-  r.cancelledAt = new Date().toISOString();
-  r.cancelledBy = '운영진';
-  addLog('ADMIN_CANCEL', {
-    slotLabel: r.slotLabel,
-    teamName: r.teamName,
-    reservationId: r.id,
-    detail: '운영진이 예약 취소',
-    ip: clientIp(req),
+async function adminCancel(req, res, id) {
+  await commit((state) => {
+    const r = state.reservations.find((x) => x.id === id);
+    if (!r) throw new HttpError(404, '예약을 찾을 수 없습니다.');
+    if (r.status !== 'active') throw new HttpError(409, '이미 취소된 예약입니다.');
+    r.status = 'cancelled';
+    r.cancelledAt = new Date().toISOString();
+    r.cancelledBy = '운영진';
+    addLog(state, 'ADMIN_CANCEL', {
+      slotLabel: r.slotLabel,
+      teamName: r.teamName,
+      reservationId: r.id,
+      detail: '운영진이 예약 취소',
+      ip: clientIp(req),
+    });
   });
-  persist();
   broadcastUpdate();
   return sendJson(res, 200, { ok: true });
 }
@@ -600,6 +609,7 @@ function readJson(req) {
 async function routeApi(req, res, pathname) {
   const method = req.method;
 
+  if (method === 'GET' && pathname === '/api/health') return sendJson(res, 200, { ok: true });
   if (method === 'GET' && pathname === '/api/config') return sendJson(res, 200, publicConfig());
   if (method === 'GET' && pathname === '/api/slots') return sendJson(res, 200, { slots: publicSlots() });
   if (method === 'GET' && pathname === '/api/events') return openEventStream(req, res);
@@ -674,10 +684,23 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
-  addLog('SERVER_START', { detail: `서버 시작 (포트 ${PORT})` });
-  persist();
+async function start() {
+  // 호스팅에서는 DB가 서버보다 늦게 준비될 수 있어 몇 번 다시 시도한다
+  for (let attempt = 1; ; attempt++) {
+    try {
+      db = await storage.load();
+      break;
+    } catch (err) {
+      if (attempt >= 10) throw err;
+      console.error(`[저장소] 불러오기 실패 (${attempt}/10): ${err.message} — 3초 뒤 다시 시도`);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+  await commit((state) => addLog(state, 'SERVER_START', { detail: `서버 시작 (포트 ${PORT})` }));
+  server.listen(PORT, printBanner);
+}
 
+function printBanner() {
   // 가상 네트워크(WSL, VirtualBox, VMware, Docker 등) 주소는 다른 기기에서 접속할 수 없으니 뺀다
   const VIRTUAL_ADAPTER = /vethernet|virtualbox|vmware|hyper-v|wsl|docker|vbox|loopback|tailscale|zerotier|bluetooth/i;
   const lan = Object.entries(os.networkInterfaces())
@@ -685,20 +708,31 @@ server.listen(PORT, () => {
     .flatMap(([, list]) => list || [])
     .filter((i) => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.'))
     .map((i) => `http://${i.address}:${PORT}`);
+  const publicUrl = process.env.RENDER_EXTERNAL_URL;
 
   console.log('\n  ☠  방탈출 예약 서버가 켜졌습니다');
-  console.log(`     예약 페이지   http://localhost:${PORT}`);
-  console.log(`     운영진 페이지 http://localhost:${PORT}/admin`);
-  if (lan.length) {
-    console.log(`     다른 기기     ${lan.join('  ')}  (같은 와이파이에서 이 주소로 접속)`);
-    console.log('                   안 열리면: Windows 방화벽 창에서 [허용]을 눌렀는지, 학교 와이파이가 기기 간 접속을 막는지 확인');
+  if (publicUrl) {
+    console.log(`     예약 페이지   ${publicUrl}`);
+    console.log(`     운영진 페이지 ${publicUrl}/admin`);
+  } else {
+    console.log(`     예약 페이지   http://localhost:${PORT}`);
+    console.log(`     운영진 페이지 http://localhost:${PORT}/admin`);
+    if (lan.length) {
+      console.log(`     다른 기기     ${lan.join('  ')}  (같은 와이파이에서 이 주소로 접속)`);
+      console.log('                   안 열리면: Windows 방화벽 창에서 [허용]을 눌렀는지, 학교 와이파이가 기기 간 접속을 막는지 확인');
+    }
   }
-  console.log(`     데이터 파일   ${DB_FILE}`);
+  console.log(`     저장 위치     ${storage.description}`);
   console.log(`     예약 시간     ${SLOTS.length}타임 (${SLOTS[0].time} ~ ${SLOTS[SLOTS.length - 1].endTime}, ${config.slotMinutes}분 간격)`);
   if (!passwordFromSettings) {
     console.log('\n  ⚠  운영진 비밀번호가 설정되지 않아 이번 실행용 임시 비밀번호를 만들었습니다:');
     console.log(`     ${ADMIN_PASSWORD}`);
-    console.log('     config.js의 adminPassword 또는 환경변수 ADMIN_PASSWORD로 고정할 수 있습니다.');
+    console.log('     config.local.js의 adminPassword 또는 환경변수 ADMIN_PASSWORD로 고정할 수 있습니다.');
   }
   console.log('');
+}
+
+start().catch((err) => {
+  console.error('\n[오류] 서버를 시작하지 못했습니다:', err.message);
+  process.exit(1);
 });

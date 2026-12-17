@@ -1,0 +1,27 @@
+# Render 배포 설정 (Blueprint) — README의 "4. 인터넷에 올리기" 참고
+# 무료 웹 서버 + 무료 Postgres(예약 저장)를 싱가포르(한국과 가장 가까운 지역)에 만듭니다.
+services:
+  - type: web
+    name: escape-room-booking
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: escape-room-db
+          property: connectionString
+      # 배포할 때 Render가 값을 물어봅니다. 비워 두면 config.js의 비밀번호(0000)를 씁니다.
+      - key: ADMIN_PASSWORD
+        sync: false
+
+databases:
+  - name: escape-room-db
+    plan: free
+    region: singapore
+    ipAllowList: [] # 같은 Render 안의 웹 서버만 접속 가능
