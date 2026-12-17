@@ -28,12 +28,22 @@ node server.js
 
 | 항목 | 설명 |
 | --- | --- |
-| `adminPassword` | 운영진 비밀번호. 비워 두면 실행할 때마다 임시 비밀번호가 터미널에 나옵니다. |
+| `adminPassword` | 운영진 비밀번호. **아래 `config.local.js`에 적으세요.** 아무 데도 없으면 실행할 때마다 임시 비밀번호가 터미널에 나옵니다. |
 | `eventDates` | 행사 날짜. 예: `['2026-12-21']`. 적어 두면 이미 시작한 시간은 자동으로 예약·취소가 막힙니다. 여러 날이면 날짜를 여러 개 적으세요(날짜 탭이 생깁니다). |
 | `notice` | 장소·집합 안내 문구 |
 | `studentIdPattern` | 학번 형식. 기본은 숫자 4~10자리. 5자리만 받으려면 `'^[0-9]{5}$'` |
 | `startTime`, `endTime`, `slotMinutes` | 운영 시간과 간격 |
 | `minMembers`, `maxMembers` | 팀 인원 |
+
+### 비밀번호는 `config.local.js`에
+
+이 저장소는 공개라서 `config.js`에 비밀번호를 적어 올리면 누구나 볼 수 있습니다. 대신 같은 폴더에 `config.local.js` 파일을 만들어 아래처럼 적으세요. 이 파일은 `.gitignore`에 들어 있어 GitHub에 올라가지 않고, 여기 적은 값이 `config.js`보다 우선합니다.
+
+```js
+module.exports = {
+  adminPassword: '비밀번호',
+};
+```
 
 설정을 바꾼 뒤에는 서버를 껐다(Ctrl + C) 다시 켜세요.
 
@@ -65,6 +75,7 @@ cloudflared tunnel --url http://localhost:3000
 ```
 server.js          서버 (예약·취소·운영진 API, 저장, 실시간 알림)
 config.js          설정
+config.local.js    이 컴퓨터 전용 설정·비밀번호 (직접 만듦, GitHub에 안 올라감)
 public/index.html  예약 페이지
 public/app.js
 public/admin.html  운영진 페이지

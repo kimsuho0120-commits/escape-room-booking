@@ -8,7 +8,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const config = require('./config');
+// config.local.js(GitHub에 올라가지 않는 파일)가 있으면 config.js 값을 덮어쓴다
+const LOCAL_CONFIG = path.join(__dirname, 'config.local.js');
+const config = { ...require('./config'), ...(fs.existsSync(LOCAL_CONFIG) ? require(LOCAL_CONFIG) : {}) };
 
 const PORT = Number(process.env.PORT) || config.port || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');

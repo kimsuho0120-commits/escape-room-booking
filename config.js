@@ -32,8 +32,10 @@ module.exports = {
   studentIdHint: '숫자만, 예: 10312',
 
   // 운영진 페이지(/admin) 비밀번호.
-  // 환경변수 ADMIN_PASSWORD가 있으면 그것을 우선 사용합니다.
-  // 둘 다 비어 있으면 서버를 켤 때마다 임시 비밀번호를 만들어 터미널에 보여 줍니다.
+  // 여기에 적지 말고 같은 폴더의 config.local.js에 적으세요. 그 파일은 GitHub에 올라가지 않습니다.
+  //   module.exports = { adminPassword: '비밀번호' };
+  // 우선순위: 환경변수 ADMIN_PASSWORD > config.local.js > 이 칸
+  // 모두 비어 있으면 서버를 켤 때마다 임시 비밀번호를 만들어 터미널에 보여 줍니다.
   adminPassword: '',
 
   port: 3000,
