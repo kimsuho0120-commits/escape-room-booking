@@ -1,0 +1,13 @@
+{
+  "name": "escape-room-booking",
+  "version": "1.0.0",
+  "private": true,
+  "description": "학교 방탈출 예약 사이트 (외부 패키지 없음)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

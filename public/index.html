@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070505">
+  <title>방탈출 예약</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=East+Sea+Dokdo&family=Nanum+Myeongjo:wght@400;700;800&family=Special+Elite&display=swap">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="fx fx-light" aria-hidden="true"></div>
+  <div class="fx fx-noise" aria-hidden="true"></div>
+  <div class="fx fx-vignette" aria-hidden="true"></div>
+
+  <header class="hero">
+    <p class="hero__whisper">— 문이 닫히는 순간, 시계가 움직인다 —</p>
+    <h1 class="hero__title" id="event-name" data-text="방탈출">방탈출</h1>
+    <p class="hero__tagline" id="tagline"></p>
+    <ul class="hero__facts" id="facts"></ul>
+    <p class="hero__notice" id="notice" hidden></p>
+  </header>
+
+  <main class="page">
+    <section class="block" id="slots-block" aria-labelledby="h-slots">
+      <h2 class="block__title" id="h-slots"><span class="block__num">Ⅰ</span>시간을 골라라</h2>
+      <p class="block__desc">한 시간대에는 단 한 팀만 들어갈 수 있다.</p>
+      <div class="date-tabs" id="date-tabs" role="group" aria-label="날짜 선택" hidden></div>
+      <div class="slots" id="slots"><p class="muted">문을 여는 중…</p></div>
+      <p class="slot-notice" id="slot-notice" role="status"></p>
+    </section>
+
+    <section class="block" id="form-block" aria-labelledby="h-form">
+      <h2 class="block__title" id="h-form"><span class="block__num">Ⅱ</span>명단을 남겨라</h2>
+      <p class="block__desc">팀원 <b id="member-range">4~6</b>명 전원의 이름 · 학번 · 전화번호를 적어야 문이 열린다.</p>
+
+      <form class="panel" id="booking-form" novalidate>
+        <div class="ticket" id="ticket" data-empty="true">
+          <span class="ticket__label">선택한 시간</span>
+          <strong class="ticket__value" id="ticket-value">위에서 시간을 먼저 골라 주세요</strong>
+        </div>
+        <p class="field-error" id="err-slotId" data-error-for="slotId"></p>
+
+        <div class="field">
+          <label for="team-name">팀 이름</label>
+          <input id="team-name" name="teamName" type="text" maxlength="20" autocomplete="off" placeholder="예: 3반 생존자들" data-key="teamName" aria-describedby="err-teamName">
+          <p class="field-error" id="err-teamName"></p>
+        </div>
+
+        <div class="members" id="members"></div>
+        <p class="field-error" id="err-members" data-error-for="members"></p>
+        <button type="button" class="btn btn--ghost btn--block" id="add-member">+ 팀원 추가</button>
+
+        <label class="consent">
+          <input type="checkbox" id="agree" aria-describedby="err-agree">
+          <span><b>[필수]</b> 예약 확인과 연락을 위해 팀원의 이름·학번·전화번호를 수집하며, 행사가 끝나면 바로 파기합니다. 이에 동의합니다.</span>
+        </label>
+        <p class="field-error" id="err-agree" data-error-for="agree"></p>
+
+        <p class="form-error" id="form-error" role="alert"></p>
+        <button type="submit" class="btn btn--primary btn--block btn--lg" id="submit-btn">예약 확정하기</button>
+      </form>
+    </section>
+
+    <section class="block" id="lookup-block" aria-labelledby="h-lookup">
+      <h2 class="block__title" id="h-lookup"><span class="block__num">Ⅲ</span>예약 확인 · 취소</h2>
+      <p class="block__desc">팀원 중 누구든 한 명의 학번과 전화번호로 조회할 수 있다.</p>
+      <form class="panel lookup" id="lookup-form" novalidate>
+        <div class="lookup__fields">
+          <div class="field">
+            <label for="lookup-sid">학번</label>
+            <input id="lookup-sid" type="text" inputmode="numeric" maxlength="10" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="lookup-phone">전화번호</label>
+            <input id="lookup-phone" type="tel" inputmode="tel" maxlength="13" autocomplete="off" placeholder="010-0000-0000">
+          </div>
+        </div>
+        <p class="form-error" id="lookup-error" role="alert"></p>
+        <button class="btn btn--ghost btn--block" type="submit" id="lookup-btn">예약 조회하기</button>
+      </form>
+      <div id="lookup-result" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p class="footer__line">돌아갈 수 있을 때 돌아가라.</p>
+  </footer>
+
+  <dialog class="dialog" id="done-dialog" aria-labelledby="done-title">
+    <p class="dialog__eyebrow">예약 완료</p>
+    <h3 class="dialog__title" id="done-title">명단이 접수되었다</h3>
+    <dl class="summary" id="done-summary"></dl>
+    <p class="dialog__text" id="done-text">예약 확인과 취소는 ‘예약 확인 · 취소’에서 팀원의 학번과 전화번호로 할 수 있어요.</p>
+    <form method="dialog"><button class="btn btn--primary btn--block">확인</button></form>
+  </dialog>
+
+  <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <h3 class="dialog__title" id="confirm-title"></h3>
+    <p class="dialog__text" id="confirm-text"></p>
+    <form method="dialog" class="dialog__actions">
+      <button class="btn btn--ghost" value="no">돌아가기</button>
+      <button class="btn btn--primary" value="ok" id="confirm-ok">확인</button>
+    </form>
+  </dialog>
+</body>
+</html>

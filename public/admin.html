@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070505">
+  <meta name="robots" content="noindex">
+  <title>운영진 통제실</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=East+Sea+Dokdo&family=Nanum+Myeongjo:wght@400;700;800&family=Special+Elite&display=swap">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body class="admin">
+  <div class="fx fx-light" aria-hidden="true"></div>
+  <div class="fx fx-noise" aria-hidden="true"></div>
+
+  <header class="admin-head">
+    <h1 class="admin-head__title">운영진 통제실<small id="server-time"></small></h1>
+    <div class="admin-head__actions" id="head-actions" hidden>
+      <span class="live" id="live" data-on="false">연결 중</span>
+      <button type="button" class="btn btn--ghost btn--sm" id="export-reservations">명단 CSV 받기</button>
+      <button type="button" class="btn btn--ghost btn--sm" id="export-logs">로그 CSV 받기</button>
+      <button type="button" class="btn btn--ghost btn--sm" id="logout">로그아웃</button>
+    </div>
+  </header>
+
+  <main class="page page--wide">
+    <section class="login" id="login-view" hidden>
+      <form class="panel" id="login-form" novalidate>
+        <h2 class="block__title">출입 확인</h2>
+        <p class="block__desc">운영진만 들어올 수 있다.</p>
+        <div class="field">
+          <label for="password">운영진 비밀번호</label>
+          <input id="password" type="password" autocomplete="current-password">
+        </div>
+        <p class="form-error" id="login-error" role="alert"></p>
+        <button class="btn btn--primary btn--block" type="submit" id="login-btn">통제실 들어가기</button>
+      </form>
+    </section>
+
+    <div id="dash-view" hidden>
+      <div class="stats" id="stats"></div>
+
+      <section class="block" aria-labelledby="h-slots">
+        <h2 class="block__title" id="h-slots">타임별 예약 현황</h2>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">시간</th>
+                <th scope="col">상태</th>
+                <th scope="col">팀</th>
+                <th scope="col">팀원 (이름 · 학번 · 전화번호)</th>
+                <th scope="col">예약한 때</th>
+                <th scope="col">관리</th>
+              </tr>
+            </thead>
+            <tbody id="slot-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="block">
+        <details>
+          <summary class="details-toggle">취소된 예약 <span id="cancelled-count">0</span>건</summary>
+          <div class="details-body table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">시간</th>
+                  <th scope="col">팀</th>
+                  <th scope="col">팀원</th>
+                  <th scope="col">예약한 때</th>
+                  <th scope="col">취소한 때</th>
+                  <th scope="col">취소한 사람</th>
+                </tr>
+              </thead>
+              <tbody id="cancelled-rows"></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <section class="block" aria-labelledby="h-logs">
+        <h2 class="block__title" id="h-logs">활동 로그</h2>
+        <div class="log-tools">
+          <div class="field">
+            <label for="log-type">종류</label>
+            <select id="log-type">
+              <option value="">전체</option>
+              <option value="BOOK">예약</option>
+              <option value="CANCEL,ADMIN_CANCEL">취소</option>
+              <option value="BOOK_FAIL">예약 실패</option>
+              <option value="ADMIN_LOGIN,ADMIN_LOGIN_FAIL">운영진 로그인</option>
+              <option value="SERVER_START">서버</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="log-search">검색</label>
+            <input id="log-search" type="search" placeholder="팀 이름, 이름, 학번, 시간">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">일시</th>
+                <th scope="col">종류</th>
+                <th scope="col">시간대</th>
+                <th scope="col">팀</th>
+                <th scope="col">내용</th>
+                <th scope="col">IP</th>
+              </tr>
+            </thead>
+            <tbody id="log-rows"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="log-hint"></p>
+      </section>
+    </div>
+  </main>
+
+  <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <h3 class="dialog__title" id="confirm-title"></h3>
+    <p class="dialog__text" id="confirm-text"></p>
+    <form method="dialog" class="dialog__actions">
+      <button class="btn btn--ghost" value="no">돌아가기</button>
+      <button class="btn btn--primary" value="ok" id="confirm-ok">확인</button>
+    </form>
+  </dialog>
+</body>
+</html>
