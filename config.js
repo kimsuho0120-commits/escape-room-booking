@@ -36,7 +36,8 @@ module.exports = {
   //   module.exports = { adminPassword: '비밀번호' };
   // 우선순위: 환경변수 ADMIN_PASSWORD > config.local.js > 이 칸
   // 모두 비어 있으면 서버를 켤 때마다 임시 비밀번호를 만들어 터미널에 보여 줍니다.
-  adminPassword: '',
+  // ⚠ 지금 값(0000)은 공개 저장소에 올라가 있어 누구나 볼 수 있습니다. 행사 전에 config.local.js에서 바꾸세요.
+  adminPassword: '0000',
 
   port: 3000,
 };
